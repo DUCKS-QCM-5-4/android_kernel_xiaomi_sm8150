@@ -12,6 +12,8 @@
 int msm_vidc_debug = VIDC_ERR | FW_PRINTK | VIDC_PRINTK |
 	FW_ERROR | FW_FATAL | FW_FTRACE;
 EXPORT_SYMBOL(msm_vidc_debug);
+module_param_named(debug, msm_vidc_debug, int, 0644);
+MODULE_PARM_DESC(debug, "msm_vidc debug level mask");
 
 bool msm_vidc_lossless_encode = !true;
 EXPORT_SYMBOL(msm_vidc_lossless_encode);

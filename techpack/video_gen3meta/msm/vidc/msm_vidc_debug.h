@@ -7,6 +7,7 @@
 #define __MSM_VIDC_DEBUG__
 #include <linux/debugfs.h>
 #include <linux/delay.h>
+#include <linux/moduleparam.h>
 #include "msm_vidc_events.h"
 
 /* Mock all the missing parts for successful compilation starts here */
