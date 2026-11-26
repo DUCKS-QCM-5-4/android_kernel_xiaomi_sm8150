@@ -10,6 +10,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/property.h>
+#include <linux/sched.h>
 #include <linux/slab.h>
 
 #include "bus.h"
@@ -1038,13 +1039,16 @@ static ssize_t data_role_show(struct device *dev,
 {
 	struct typec_port *port = to_typec_port(dev);
 
-	if (port->cap->data == TYPEC_PORT_DRD)
-		return sprintf(buf, "%s\n", port->data_role == TYPEC_HOST ?
+	if (port->cap->data == TYPEC_PORT_DRD) {
 #if defined(CONFIG_MACH_XIAOMI_SM8150)
-			       "host" : "device");
-#else
-			       "[host] device" : "host [device]");
+		if (!strncmp(current->comm, "batterysecret", 13) ||
+		    !strncmp(current->group_leader->comm, "batterysecret", 13))
+			return sprintf(buf, "%s\n", port->data_role == TYPEC_HOST ?
+				       "host" : "device");
 #endif
+		return sprintf(buf, "%s\n", port->data_role == TYPEC_HOST ?
+			       "[host] device" : "host [device]");
+	}
 
 	return sprintf(buf, "[%s]\n", typec_data_roles[port->data_role]);
 }
