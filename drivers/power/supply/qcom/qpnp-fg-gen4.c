@@ -10,6 +10,7 @@
 #include <linux/irq.h>
 #include <linux/ktime.h>
 #include <linux/nvmem-consumer.h>
+#include <linux/power/chg-debug-sysfs.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
@@ -689,10 +690,21 @@ static int fg_gen4_get_charge_counter_shadow(struct fg_gen4_chip *chip,
 	return 0;
 }
 
+#ifdef CONFIG_CHG_DEBUG_SYSFS
+static int override_batt_temp = -EINVAL;
+#endif
+
 static int fg_gen4_get_battery_temp(struct fg_dev *fg, int *val)
 {
 	int rc = 0;
 	u16 buf;
+
+#ifdef CONFIG_CHG_DEBUG_SYSFS
+	if (override_batt_temp != -EINVAL) {
+		*val = override_batt_temp;
+		return 0;
+	}
+#endif
 
 #if defined(CONFIG_MACH_XIAOMI_VAYU)
 	if (fg->batt_fake_temp != -EINVAL) {
@@ -7315,6 +7327,11 @@ static int fg_gen4_probe(struct platform_device *pdev)
 			&& (msoc == 0) && (batt_temp >= TEMP_THR_RESTART_FG))
 		schedule_delayed_work(&fg->empty_restart_fg_work,
 				msecs_to_jiffies(RESTART_FG_START_WORK_MS));
+#endif
+
+#ifdef CONFIG_CHG_DEBUG_SYSFS
+	chg_debug_sysfs_register_int(CHG_DBG_FG4_OVERRIDE_BATT_TEMP,
+				     &override_batt_temp);
 #endif
 
 	pr_debug("FG GEN4 driver probed successfully\n");

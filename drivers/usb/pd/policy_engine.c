@@ -15,6 +15,7 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/power_supply.h>
+#include <linux/power/chg-debug-sysfs.h>
 #include <linux/qti_power_supply.h>
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
@@ -916,18 +917,22 @@ static int pd_select_pdo(struct usbpd *pd, int pdo_pos, int uv, int ua)
 			PD_SRC_PDO_FIXED_VOLTAGE(pdo) * 50 * 1000;
 
 #ifdef CONFIG_MACH_XIAOMI_SM8150
-		/* pd request uv will less than pd vbus max 9V for fixed pdos */
-		if (pd->requested_voltage > PD_VBUS_MAX_VOLTAGE_LIMIT)
+		if (pd->requested_voltage >
+				chg_debug_get_val(CHG_DBG_PD_VBUS_MAX_MV,
+						  PD_VBUS_MAX_VOLTAGE_LIMIT / 1000) * 1000)
 			return -ENOTSUPP;
 
-		/*
-		 * set maxium allowed current for fixed pdo to 2A if request
-		 * voltage is 9V, as we should limit charger to 18W for more safety
-		 * both for charger and our device(such as charge ic inductor)
-		 */
-		if (pd->requested_voltage == PD_VBUS_MAX_VOLTAGE_LIMIT
-				&& curr >= MAX_FIXED_PDO_MA)
-			curr = MAX_FIXED_PDO_MA;
+		if (pd->requested_voltage == 9000000) {
+			int max_9v = chg_debug_get_val(CHG_DBG_PD_MAX_9V_MA,
+						       MAX_FIXED_PDO_MA);
+			if (curr > max_9v)
+				curr = max_9v;
+		} else if (pd->requested_voltage == 12000000) {
+			int max_12v = chg_debug_get_val(CHG_DBG_PD_MAX_12V_MA,
+							MAX_FIXED_PDO_MA);
+			if (curr > max_12v)
+				curr = max_12v;
+		}
 #endif
 
 		pd->rdo = PD_RDO_FIXED(pdo_pos, 0, mismatch, 1, 1, curr / 10,
@@ -1020,18 +1025,22 @@ static int pd_select_pdo_for_bq(struct usbpd *pd, int pdo_pos, int uv, int ua)
 		pd->requested_voltage =
 			PD_SRC_PDO_FIXED_VOLTAGE(pdo) * 50 * 1000;
 
-		/* pd request uv will less than pd vbus max 9V for fixed pdos */
-		if (pd->requested_voltage > PD_VBUS_MAX_VOLTAGE_LIMIT)
+		if (pd->requested_voltage >
+				chg_debug_get_val(CHG_DBG_PD_VBUS_MAX_MV,
+						  PD_VBUS_MAX_VOLTAGE_LIMIT / 1000) * 1000)
 			return -ENOTSUPP;
 
-		/*
-		 * set maxium allowed current for fixed pdo to 2A if request
-		 * voltage is 9V, as we should limit charger to 18W for more safety
-		 * both for charger and our device(such as charge ic inductor)
-		 */
-		if (pd->requested_voltage == PD_VBUS_MAX_VOLTAGE_LIMIT
-				&& curr >= MAX_FIXED_PDO_MA)
-			curr = MAX_FIXED_PDO_MA;
+		if (pd->requested_voltage == 9000000) {
+			int max_9v = chg_debug_get_val(CHG_DBG_PD_MAX_9V_MA,
+						       MAX_FIXED_PDO_MA);
+			if (curr > max_9v)
+				curr = max_9v;
+		} else if (pd->requested_voltage == 12000000) {
+			int max_12v = chg_debug_get_val(CHG_DBG_PD_MAX_12V_MA,
+							MAX_FIXED_PDO_MA);
+			if (curr > max_12v)
+				curr = max_12v;
+		}
 
 		pd->rdo = PD_RDO_FIXED(pdo_pos, 0, mismatch, 1, 1, curr / 10,
 				max_current / 10);
@@ -5684,6 +5693,13 @@ struct usbpd *usbpd_create(struct device *parent,
 
 	/* force read initial power_supply values */
 	psy_changed(&pd->psy_nb, PSY_EVENT_PROP_CHANGED, pd->usb_psy);
+
+#if defined(CONFIG_MACH_XIAOMI_VAYU)
+	chg_debug_sysfs_register_val(CHG_DBG_PD_VBUS_MAX_MV,
+				     PD_VBUS_MAX_VOLTAGE_LIMIT / 1000);
+	chg_debug_sysfs_register_val(CHG_DBG_PD_MAX_9V_MA, MAX_FIXED_PDO_MA);
+	chg_debug_sysfs_register_val(CHG_DBG_PD_MAX_12V_MA, MAX_FIXED_PDO_MA);
+#endif
 
 	return pd;
 

@@ -53,6 +53,7 @@
 #include <linux/pmic-voter.h>
 
 #include <linux/iio/consumer.h>
+#include <linux/power/chg-debug-sysfs.h>
 
 #include "cp_qc30.h"
 
@@ -887,12 +888,15 @@ static int cp_flash2_charge(unsigned int port)
 	}
 
 	pr_info("target: t_vbus=%d, t_ibus=%d(m:%d, p:%d), t_vbat=%d, t_ibat=%d(m:%d, p:%d)\n",
-		9500, ibus_limit, sys_config.ibus_minus_deviation_val,
+		chg_debug_get_val(CHG_DBG_QC3_VBUS_MAX_MV, 9500), ibus_limit,
+		chg_debug_get_val(CHG_DBG_QC3_IBUS_MINUS_DEV_MA,
+				  sys_config.ibus_minus_deviation_val),
 		sys_config.ibus_plus_deviation_val, sys_config.bat_volt_lp_lmt,
 		ibat_limit, sys_config.ibat_minus_deviation_val,
 		sys_config.ibat_plus_deviation_val);
 
-	if (pm_state.bq2597x.vbus_volt < 10000 &&
+	if (pm_state.bq2597x.vbus_volt <
+		    chg_debug_get_val(CHG_DBG_QC3_VBUS_MAX_MV, 10000) &&
 	    pm_state.bq2597x.ibus_curr < ibus_limit &&
 	    !pm_state.bq2597x.bus_ocp_alarm &&
 	    !pm_state.bq2597x.bus_ovp_alarm &&
@@ -902,9 +906,12 @@ static int cp_flash2_charge(unsigned int port)
 
 		cp_tune_vbus_volt(VOLT_UP);
 
-	if (pm_state.bq2597x.vbus_volt <= 9500 &&
+	if (pm_state.bq2597x.vbus_volt <=
+		    chg_debug_get_val(CHG_DBG_QC3_VBUS_MAX_MV, 9500) &&
 	    pm_state.bq2597x.ibus_curr <
-		    ibus_limit - sys_config.ibus_minus_deviation_val &&
+		    ibus_limit -
+			    chg_debug_get_val(CHG_DBG_QC3_IBUS_MINUS_DEV_MA,
+					      sys_config.ibus_minus_deviation_val) &&
 	    !pm_state.bq2597x.bus_ocp_alarm &&
 	    !pm_state.bq2597x.bus_ovp_alarm &&
 	    pm_state.bq2597x.vbat_volt < sys_config.bat_volt_lp_lmt - 50 &&
@@ -1145,17 +1152,24 @@ void cp_statemachine(unsigned int port)
 
 		cp_get_qc_hvdcp3_type();
 		if (pm_state.hvdcp3_type == HVDCP3_CLASSB_27W) {
+			int dbg_bat = chg_debug_get_val(CHG_DBG_QC3_CLASS_A_FCC_MA, 0);
+			int dbg_bus = chg_debug_get_val(CHG_DBG_QC3_BUS_CURR_MAX_MA, 0);
+
 			sys_config.bat_curr_lp_lmt =
-				HVDCP3_CLASS_B_BAT_CURRENT_MA;
+				dbg_bat > HVDCP3_CLASS_B_BAT_CURRENT_MA ?
+				dbg_bat : HVDCP3_CLASS_B_BAT_CURRENT_MA;
 			sys_config.bus_curr_lp_lmt =
-				HVDCP3_CLASS_B_BUS_CURRENT_MA;
+				dbg_bus > 0 ? dbg_bus : HVDCP3_CLASS_B_BUS_CURRENT_MA;
 			pm_state.ibus_lmt_curr = sys_config.bus_curr_lp_lmt;
 			cp_set_qc_bus_protections(HVDCP3_CLASSB_27W);
 		} else if (pm_state.hvdcp3_type == HVDCP3_CLASSA_18W) {
+			int dbg_bus = chg_debug_get_val(CHG_DBG_QC3_BUS_CURR_MAX_MA, 0);
+
 			sys_config.bat_curr_lp_lmt =
-				HVDCP3_CLASS_A_BAT_CURRENT_MA;
+				chg_debug_get_val(CHG_DBG_QC3_CLASS_A_FCC_MA,
+						  HVDCP3_CLASS_A_BAT_CURRENT_MA);
 			sys_config.bus_curr_lp_lmt =
-				HVDCP3_CLASS_A_BUS_CURRENT_MA;
+				dbg_bus > 0 ? dbg_bus : HVDCP3_CLASS_A_BUS_CURRENT_MA;
 			pm_state.ibus_lmt_curr = sys_config.bus_curr_lp_lmt;
 			cp_set_qc_bus_protections(HVDCP3_CLASSA_18W);
 		} else if (pm_state.hvdcp3_type ==
@@ -1571,6 +1585,10 @@ static int cp_qc30_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&pm_state.qc3_pm_work, cp_workfunc);
 
 	cp_qc30_register_notifier(chip);
+	chg_debug_sysfs_register_val(CHG_DBG_QC3_BUS_CURR_MAX_MA, 0);
+	chg_debug_sysfs_register_val(CHG_DBG_QC3_VBUS_MAX_MV, 9500);
+	chg_debug_sysfs_register_val(CHG_DBG_QC3_IBUS_MINUS_DEV_MA,
+				     HVDCP3_IBUS_MINUS_DEV_VAL);
 
 	pr_info("charge pump qc3 probe success\n");
 

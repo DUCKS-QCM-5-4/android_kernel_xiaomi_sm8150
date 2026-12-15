@@ -33,6 +33,7 @@
 #include <linux/regulator/machine.h>
 #include <linux/debugfs.h>
 #include <linux/bitops.h>
+#include <linux/power/chg-debug-sysfs.h>
 #include <linux/math64.h>
 
 #include "bq2597x_charger.h"
@@ -1327,20 +1328,27 @@ static int bq2597x_init_protection(struct bq2597x *bq)
 
 static int bq2597x_set_bus_protection(struct bq2597x *bq, int hvdcp3_type)
 {
-	/* just return now, to do later */
-	//return 0;
+	int ovp = chg_debug_get_val(CHG_DBG_BQ_QC_BUS_OVP_MV, BUS_OVP_FOR_QC);
+	int ovp_alm = (ovp > BUS_OVP_FOR_QC) ? (ovp - 1000) : BUS_OVP_ALARM_FOR_QC;
+	int ocp_override = chg_debug_get_val(CHG_DBG_BQ_QC_BUS_OCP_MA, 0);
 
 	pr_err("hvdcp3_type: %d\n", hvdcp3_type);
 	if (hvdcp3_type == HVDCP3_CLASSA_18W) {
-		bq2597x_set_busovp_th(bq, BUS_OVP_FOR_QC);
-		bq2597x_set_busovp_alarm_th(bq, BUS_OVP_ALARM_FOR_QC);
-		bq2597x_set_busocp_th(bq, BUS_OCP_FOR_QC_CLASS_A);
-		bq2597x_set_busocp_alarm_th(bq, BUS_OCP_ALARM_FOR_QC_CLASS_A);
+		bq2597x_set_busovp_th(bq, ovp);
+		bq2597x_set_busovp_alarm_th(bq, ovp_alm);
+		bq2597x_set_busocp_th(bq, ocp_override > 0 ?
+				      ocp_override : BUS_OCP_FOR_QC_CLASS_A);
+		bq2597x_set_busocp_alarm_th(bq, ocp_override > 0 ?
+					    (ocp_override - 250) :
+					    BUS_OCP_ALARM_FOR_QC_CLASS_A);
 	} else if (hvdcp3_type == HVDCP3_CLASSB_27W) {
-		bq2597x_set_busovp_th(bq, BUS_OVP_FOR_QC);
-		bq2597x_set_busovp_alarm_th(bq, BUS_OVP_ALARM_FOR_QC);
-		bq2597x_set_busocp_th(bq, BUS_OCP_FOR_QC_CLASS_B);
-		bq2597x_set_busocp_alarm_th(bq, BUS_OCP_ALARM_FOR_QC_CLASS_B);
+		bq2597x_set_busovp_th(bq, ovp);
+		bq2597x_set_busovp_alarm_th(bq, ovp_alm);
+		bq2597x_set_busocp_th(bq, ocp_override > 0 ?
+				      ocp_override : BUS_OCP_FOR_QC_CLASS_B);
+		bq2597x_set_busocp_alarm_th(bq, ocp_override > 0 ?
+					    (ocp_override - 250) :
+					    BUS_OCP_ALARM_FOR_QC_CLASS_B);
 	} else if (hvdcp3_type == HVDCP3P5_CLASSA_18W) {
 		bq2597x_set_busovp_th(bq, BUS_OVP_FOR_QC);
 		bq2597x_set_busovp_alarm_th(bq, BUS_OVP_ALARM_FOR_QC);
@@ -2183,6 +2191,8 @@ static int bq2597x_charger_probe(struct i2c_client *client,
 	ti_proxy_iio_register(&bq->bq_main);
 
 	determine_initial_status(bq);
+	chg_debug_sysfs_register_val(CHG_DBG_BQ_QC_BUS_OVP_MV, BUS_OVP_FOR_QC);
+	chg_debug_sysfs_register_val(CHG_DBG_BQ_QC_BUS_OCP_MA, 0);
 	/* schedule_delayed_work(&bq->monitor_work, 60 * HZ); */
 	bq_info("bq2597x probe successfully, Part Num:%d\n!", bq->part_no);
 

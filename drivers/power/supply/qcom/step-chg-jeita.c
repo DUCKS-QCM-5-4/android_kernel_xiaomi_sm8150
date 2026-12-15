@@ -9,6 +9,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/power_supply.h>
+#include <linux/power/chg-debug-sysfs.h>
 #include <linux/slab.h>
 #include <linux/pmic-voter.h>
 #include <linux/iio/consumer.h>
@@ -930,6 +931,10 @@ update_time:
 #define JEITA_SIX_PIN_BATT_HYST_UV	100000
 #define WARM_VFLOAT_UV			4100000
 #endif
+#ifdef CONFIG_CHG_DEBUG_SYSFS
+static bool disable_jeita;
+#endif
+
 static int handle_jeita(struct step_chg_info *chip)
 {
 	union power_supply_propval pval = {0, };
@@ -954,7 +959,11 @@ static int handle_jeita(struct step_chg_info *chip)
 		chip->sw_jeita_enable = data;
 	}
 
+#ifdef CONFIG_CHG_DEBUG_SYSFS
+	if (disable_jeita || !chip->sw_jeita_enable || !chip->sw_jeita_cfg_valid) {
+#else
 	if (!chip->sw_jeita_enable || !chip->sw_jeita_cfg_valid) {
+#endif
 		if (chip->fcc_votable)
 			vote(chip->fcc_votable, JEITA_VOTER, false, 0);
 		if (chip->fv_votable)
@@ -1444,6 +1453,9 @@ int qcom_step_chg_init(struct device *dev, bool step_chg_enable,
 			msecs_to_jiffies(GET_CONFIG_DELAY_MS));
 
 	the_chip = chip;
+#ifdef CONFIG_CHG_DEBUG_SYSFS
+	chg_debug_sysfs_register_bool(CHG_DBG_JEITA_DISABLE, &disable_jeita);
+#endif
 
 	return 0;
 

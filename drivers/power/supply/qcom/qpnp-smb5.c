@@ -10,6 +10,7 @@
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
 #include <linux/power_supply.h>
+#include <linux/power/chg-debug-sysfs.h>
 #include <linux/of.h>
 #include <linux/of_device.h>
 #include <linux/of_irq.h>
@@ -314,6 +315,39 @@ static bool disable_thermal = false;
 module_param_named(
 	disable_thermal, disable_thermal, bool, 0600
 );
+
+#ifdef CONFIG_CHG_DEBUG_SYSFS
+static bool disable_hw_jeita_hardlimit = false;
+static int smb5_hw_jeita_hardlimit_get(void *priv, int *val)
+{
+	*val = disable_hw_jeita_hardlimit ? 1 : 0;
+	return 0;
+}
+
+static int smb5_hw_jeita_hardlimit_set(void *priv, int val)
+{
+	struct smb_charger *chg = priv;
+	int rc;
+	u8 reg = 0;
+
+	if (!chg)
+		return -ENODEV;
+
+	disable_hw_jeita_hardlimit = !!val;
+	rc = smblib_masked_write(chg, JEITA_EN_CFG_REG,
+				 JEITA_EN_HARDLIMIT_BIT,
+				 disable_hw_jeita_hardlimit ? 0 : JEITA_EN_HARDLIMIT_BIT);
+	if (rc < 0) {
+		pr_err("Couldn't update JEITA_EN_HARDLIMIT_BIT rc=%d\n", rc);
+		return rc;
+	}
+
+	smblib_read(chg, JEITA_EN_CFG_REG, &reg);
+	pr_info("disable_hw_jeita_hardlimit=%d, JEITA_EN_CFG_REG=0x%02x\n",
+		disable_hw_jeita_hardlimit, reg);
+	return 0;
+}
+#endif
 #endif
 
 enum {
@@ -3762,6 +3796,23 @@ static int smb5_probe(struct platform_device *pdev)
 #endif
 
 	pr_info("QPNP SMB5 probed successfully\n");
+
+#ifdef CONFIG_CHG_DEBUG_SYSFS
+	chg_debug_sysfs_register_int(CHG_DBG_SMB5_DEBUG_MASK, &__debug_mask);
+#if defined(CONFIG_MACH_XIAOMI_VAYU)
+	chg_debug_sysfs_register_bool(CHG_DBG_SMB5_DISABLE_THERMAL,
+				      &disable_thermal);
+	chg_debug_sysfs_register(CHG_DBG_SMB5_DISABLE_HW_JEITA_HARDLIMIT,
+				 smb5_hw_jeita_hardlimit_get,
+				 smb5_hw_jeita_hardlimit_set, chg);
+	chg_debug_sysfs_register_val(CHG_DBG_PD_UNVERIFIED_FCC_MA,
+				     PD_UNVERIFED_CURRENT / 1000);
+	chg_debug_sysfs_register_val(CHG_DBG_PD_9V_CONT_AICL_MV, 0);
+	chg_debug_sysfs_register_val(CHG_DBG_QC3_CLASS_A_FCC_MA,
+				     QC_CLASS_A_CURRENT_UA / 1000);
+	chg_debug_sysfs_register_val(CHG_DBG_QC3_THERMAL_FCC_USE_PPS, 0);
+#endif
+#endif
 
 #ifdef CONFIG_MACH_XIAOMI_SM8150
 	smblib_support_liquid_feature(chg);

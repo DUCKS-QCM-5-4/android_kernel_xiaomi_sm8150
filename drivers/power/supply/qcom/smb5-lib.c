@@ -8,6 +8,7 @@
 #include <linux/regmap.h>
 #include <linux/delay.h>
 #include <linux/power_supply.h>
+#include <linux/power/chg-debug-sysfs.h>
 #include <linux/regulator/driver.h>
 #include <linux/irq.h>
 #include <linux/iio/consumer.h>
@@ -979,7 +980,9 @@ set_term:
 	smb5_config_iterm(chg, termi, 50);
 
 	rc = vote(chg->fcc_votable, PD_VERIFED_VOTER,
-			!enable, PD_UNVERIFED_CURRENT);
+			!enable,
+			chg_debug_get_val(CHG_DBG_PD_UNVERIFIED_FCC_MA,
+					  PD_UNVERIFED_CURRENT / 1000) * 1000);
 
 	rc = vote(chg->fv_votable, PD_VERIFED_VOTER,
 			!enable, PD_UNVERIFED_VOLTAGE);
@@ -1085,7 +1088,10 @@ static int smblib_set_usb_pd_allowed_voltage(struct smb_charger *chg,
 	} else if (min_allowed_uv == MICRO_5V && max_allowed_uv == MICRO_5V) {
 		vbus_allowance = FORCE_5V;
 	} else if (min_allowed_uv == MICRO_9V && max_allowed_uv == MICRO_9V) {
-		vbus_allowance = FORCE_9V;
+		if (chg_debug_get_val(CHG_DBG_PD_9V_CONT_AICL_MV, 0) > 0)
+			vbus_allowance = CONTINUOUS;
+		else
+			vbus_allowance = FORCE_9V;
 	} else if (min_allowed_uv == MICRO_12V && max_allowed_uv == MICRO_12V) {
 		vbus_allowance = FORCE_12V;
 	} else if (min_allowed_uv < MICRO_12V && max_allowed_uv <= MICRO_12V) {
@@ -1115,6 +1121,13 @@ static int smblib_set_usb_pd_allowed_voltage(struct smb_charger *chg,
 		return 0;
 
 	aicl_threshold = min_allowed_uv / 1000 - CONT_AICL_HEADROOM_MV;
+	if (chg->pd_active != QTI_POWER_SUPPLY_PD_PPS_ACTIVE &&
+			min_allowed_uv == MICRO_9V && max_allowed_uv == MICRO_9V) {
+		int dbg_aicl = chg_debug_get_val(CHG_DBG_PD_9V_CONT_AICL_MV, 0);
+
+		if (dbg_aicl > 0)
+			aicl_threshold = dbg_aicl;
+	}
 	if (chg->adapter_cc_mode)
 		aicl_threshold = min(aicl_threshold, AICL_THRESHOLD_MV_IN_CC);
 
@@ -3532,8 +3545,12 @@ static int smblib_therm_charging(struct smb_charger *chg)
 	case QTI_POWER_SUPPLY_TYPE_USB_HVDCP_3:
 #if defined(CONFIG_MACH_XIAOMI_VAYU)
 		if (chg->use_bq_pump) {
-			thermal_fcc_ua =
-				chg->thermal_fcc_qc3_cp[chg->system_temp_level];
+			if (chg_debug_get_val(CHG_DBG_QC3_THERMAL_FCC_USE_PPS, 0))
+				thermal_fcc_ua =
+					chg->thermal_fcc_pps_cp[chg->system_temp_level];
+			else
+				thermal_fcc_ua =
+					chg->thermal_fcc_qc3_cp[chg->system_temp_level];
 		} else {
 #endif
 			if (chg->cp_reason == QTI_POWER_SUPPLY_CP_HVDCP3) {
@@ -6536,7 +6553,9 @@ int smblib_set_prop_pd_active(struct smb_charger *chg,
 		/*set the icl to PD_UNVERIFED_CURRENT when pd is not verifed*/
 		if (!chg->pd_verifed) {
 #if defined(CONFIG_MACH_XIAOMI_VAYU)
-			rc = vote(chg->fcc_votable, PD_VERIFED_VOTER, true, PD_UNVERIFED_CURRENT);
+			rc = vote(chg->fcc_votable, PD_VERIFED_VOTER, true,
+				chg_debug_get_val(CHG_DBG_PD_UNVERIFIED_FCC_MA,
+						  PD_UNVERIFED_CURRENT / 1000) * 1000);
 #else
 			rc = vote(chg->usb_icl_votable, PD_VERIFED_VOTER, true, PD_UNVERIFED_CURRENT);
 #endif
@@ -8036,8 +8055,9 @@ static void smblib_raise_qc3_vbus_work(struct work_struct *work)
 #endif
 			pr_info("qc_class_a charger is detected, batt_profile_fcc=%d\n", chg->batt_profile_fcc_ua);
 			chg->is_qc_class_a = true;
-			vote(chg->fcc_votable,
-					CLASSA_QC_FCC_VOTER, true, QC_CLASS_A_CURRENT_UA);
+			vote(chg->fcc_votable, CLASSA_QC_FCC_VOTER, true,
+				chg_debug_get_val(CHG_DBG_QC3_CLASS_A_FCC_MA,
+						  QC_CLASS_A_CURRENT_UA / 1000) * 1000);
 		} else {
 			pr_info("qc_class_b charger is detected\n");
 			chg->is_qc_class_b = true;
@@ -8055,8 +8075,10 @@ static void smblib_raise_qc3_vbus_work(struct work_struct *work)
 #endif
 
 		if (chg->is_qc_class_a) {
+			int dbg_bus_ma = chg_debug_get_val(CHG_DBG_QC3_BUS_CURR_MAX_MA, 0);
+
 			vote(chg->usb_icl_votable, SW_ICL_MAX_VOTER, true,
-					HVDCP_CLASS_A_MAX_UA);
+				dbg_bus_ma > 0 ? dbg_bus_ma * 1000 : HVDCP_CLASS_A_MAX_UA);
 		} else {
 #if defined(CONFIG_MACH_XIAOMI_VAYU)
 			vote(chg->usb_icl_votable, SW_ICL_MAX_VOTER, true,
@@ -9044,7 +9066,9 @@ static void typec_src_removal(struct smb_charger *chg)
 	vote(chg->fcc_votable, CLASSA_QC_FCC_VOTER, false, 0);
 #if defined(CONFIG_MACH_XIAOMI_VAYU)
 	vote(chg->fcc_votable, PD_REMOVE_COMP_VOTER, false, 0);
-	vote(chg->fcc_votable, PD_VERIFED_VOTER, true, PD_UNVERIFED_CURRENT);
+	vote(chg->fcc_votable, PD_VERIFED_VOTER, true,
+		chg_debug_get_val(CHG_DBG_PD_UNVERIFIED_FCC_MA,
+				  PD_UNVERIFED_CURRENT / 1000) * 1000);
 #endif
 	vote(chg->usb_icl_votable, QC_A_CP_ICL_MAX_VOTER, false, 0);
 	vote(chg->usb_icl_votable, QC2_UNSUPPORTED_VOTER, false, 0);
