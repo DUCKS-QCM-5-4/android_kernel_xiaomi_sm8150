@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config CHG_DEBUG_SYSFS
+	bool "Unified charging debug and override sysfs interface"
+	default n
+	help
+	  Say Y here to expose runtime charging debug and profile override
+	  knobs under /sys/kernel/chg_debug/ shared across SMB5, FG4,
+	  SW JEITA, USB-PD, QC3.0, and BQ2597x drivers.
+	  When disabled, all helpers compile out to no-op/default stubs
+	  and no sysfs nodes are created.
