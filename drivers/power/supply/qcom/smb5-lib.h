@@ -41,6 +41,7 @@ enum print_reason {
 
 #define DEFAULT_VOTER			"DEFAULT_VOTER"
 #define USER_VOTER			"USER_VOTER"
+#define BYPASS_CHG_VOTER		"BYPASS_CHG_VOTER"
 #define PD_VOTER			"PD_VOTER"
 #define DCP_VOTER			"DCP_VOTER"
 #if defined(CONFIG_MACH_XIAOMI_VAYU)
@@ -1095,6 +1096,8 @@ struct smb_charger {
 	int64_t oob_rpp_msg_cnt;
 	int64_t oob_cep_msg_cnt;
 #endif
+	bool			bypass_charging;
+	bool			bypass_charging_supported;
 };
 
 int smblib_read(struct smb_charger *chg, u16 addr, u8 *val);
@@ -1107,6 +1110,7 @@ int smblib_get_charge_param(struct smb_charger *chg,
 			    struct smb_chg_param *param, int *val_u);
 int smblib_get_aicl_cont_threshold(struct smb_chg_param *param, u8 val_raw);
 int smblib_enable_charging(struct smb_charger *chg, bool enable);
+int smblib_set_bypass_charging(struct smb_charger *chg, bool enable);
 int smblib_set_charge_param(struct smb_charger *chg,
 			    struct smb_chg_param *param, int val_u);
 

@@ -2682,7 +2682,17 @@ int smblib_get_prop_batt_status(struct smb_charger *chg,
 	int rc, suspend = 0, input_present = 0;
 #if defined(CONFIG_MACH_XIAOMI_VAYU)
 	union power_supply_propval batt_capa = {0, };
+#endif
 
+	if (chg->bypass_charging) {
+		smblib_is_input_present(chg, &input_present);
+		if (input_present) {
+			val->intval = POWER_SUPPLY_STATUS_NOT_CHARGING;
+			return 0;
+		}
+	}
+
+#if defined(CONFIG_MACH_XIAOMI_VAYU)
 	if (chg->use_bq_pump && (get_client_vote_locked(chg->usb_icl_votable,
 					MAIN_CHG_VOTER) == MAIN_CHARGER_STOP_ICL)) {
 		val->intval = POWER_SUPPLY_STATUS_CHARGING;
@@ -3313,11 +3323,77 @@ int smblib_set_prop_battery_slowly_charging(struct smb_charger *chg,
 int smblib_get_prop_battery_bq_input_suspend(struct smb_charger *chg,
 					int *val)
 {
-	*val = chg->bq_input_suspend;
+	*val = chg->bq_input_suspend ||
+		(chg->use_bq_pump && chg->bypass_charging);
 	return 0;
 }
 #endif
 #endif
+
+int smblib_set_bypass_charging(struct smb_charger *chg, bool enable)
+{
+	int rc = 0, input_present = 0;
+
+	if (!chg->bypass_charging_supported)
+		return -EOPNOTSUPP;
+
+	if (enable) {
+		smblib_is_input_present(chg, &input_present);
+		if (!input_present) {
+			smblib_dbg(chg, PR_MISC,
+				   "bypass_charging: reject enable without input power\n");
+			return -ENODEV;
+		}
+	}
+
+	if (chg->bypass_charging == enable)
+		return 0;
+
+	chg->bypass_charging = enable;
+
+	if (!chg->cp_disable_votable)
+		chg->cp_disable_votable = find_votable("CP_DISABLE");
+
+	if (enable) {
+		/*
+		 * Disable battery charging in SMB5 while keeping USB_ICL active
+		 * so the SMB5 buck powers VSYS directly from VBUS.
+		 * On Vayu (use_bq_pump), bq_input_suspend reports true while
+		 * bypass_charging is active so pd_policy_manager / cp_qc30
+		 * disable the BQ2597x charge pump and release MAIN_CHG_VOTER.
+		 */
+		rc = vote(chg->chg_disable_votable, BYPASS_CHG_VOTER, true, 0);
+		if (rc < 0)
+			smblib_err(chg, "Couldn't vote chg_disable for bypass rc=%d\n", rc);
+
+		if (chg->fcc_votable)
+			vote(chg->fcc_votable, BYPASS_CHG_VOTER, true, 0);
+		if (chg->pl_disable_votable)
+			vote(chg->pl_disable_votable, BYPASS_CHG_VOTER, true, 0);
+		if (chg->cp_disable_votable)
+			vote(chg->cp_disable_votable, BYPASS_CHG_VOTER, true, 0);
+	} else {
+		if (chg->cp_disable_votable)
+			vote(chg->cp_disable_votable, BYPASS_CHG_VOTER, false, 0);
+		if (chg->pl_disable_votable)
+			vote(chg->pl_disable_votable, BYPASS_CHG_VOTER, false, 0);
+		if (chg->fcc_votable)
+			vote(chg->fcc_votable, BYPASS_CHG_VOTER, false, 0);
+		rc = vote(chg->chg_disable_votable, BYPASS_CHG_VOTER, false, 0);
+		if (rc < 0)
+			smblib_err(chg, "Couldn't unvote chg_disable for bypass rc=%d\n", rc);
+	}
+
+	pr_info("smb5: bypass_charging %s\n", enable ? "enabled" : "disabled");
+#if defined(CONFIG_MACH_XIAOMI_VAYU)
+	if (chg->use_bq_pump && chg->usb_psy)
+		power_supply_changed(chg->usb_psy);
+#endif
+	if (chg->batt_psy)
+		power_supply_changed(chg->batt_psy);
+
+	return rc;
+}
 
 int smblib_get_batt_current_now(struct smb_charger *chg,
 					union power_supply_propval *val)
@@ -3325,10 +3401,25 @@ int smblib_get_batt_current_now(struct smb_charger *chg,
 	int rc;
 
 	rc = smblib_get_prop_from_bms(chg, SMB5_QG_CURRENT_NOW, &val->intval);
-	if (!rc)
+	if (!rc) {
 		val->intval *= (-1);
-	else
+		if (chg->bypass_charging) {
+			int input_present = 0;
+
+			smblib_is_input_present(chg, &input_present);
+			/*
+			 * Suppress small FG ADC zero-offset negative jitter
+			 * (-50 mA..0 mA) to 0 mA in bypass mode, while
+			 * preserving real positive leakage (> 0) and real
+			 * high-load supplement discharge (<= -50 mA).
+			 */
+			if (input_present && val->intval < 0 &&
+			    val->intval > -50000)
+				val->intval = 0;
+		}
+	} else {
 		smblib_err(chg, "Couldn't get current_now prop rc=%d\n", rc);
+	}
 
 	return rc;
 }
@@ -7912,6 +8003,10 @@ static void smblib_usb_plugin_locked(struct smb_charger *chg)
 		/* clear chg_awake wakeup source when charger is absent */
 		vote(chg->awake_votable, CHG_AWAKE_VOTER, false, 0);
 #endif
+		/* Auto-disable bypass charging on USB disconnect */
+		if (chg->bypass_charging)
+			smblib_set_bypass_charging(chg, false);
+
 		smblib_update_usb_type(chg);
 	}
 
